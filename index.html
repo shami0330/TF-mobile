@@ -1871,8 +1871,9 @@ QC.per = null; if (document.activeElement) document.activeElement.blur(); qcPain
 };
 const backBtn = (v, t) => '<button class="btn plain" data-act="qcView" data-a="' + v + '">' + (t || 'بازگشت به شایستگی‌ها') + '</button>';
 const starsBody = () => {
-const c = C(), L = STU(c), per = starPer(c), D = draftL();
+const c = C(), L = STU(c).filter(s => !QC.only || QC.only.has(String(s.id))), per = starPer(c), D = draftL();
 if (QC.ask) return '<div class="sec-sub">این ستاره‌ها هنوز ذخیره نشده‌اند</div><div class="group">' + D.map(s => { const x = starOf(c, s.id), d = QC.draft[s.id]; return '<div class="row static qcr"><span class="ttl">' + stnH(s) + '<small class="star-sub">' + (d > 0 ? 'دادی: ' : 'کم کردی: ') + fn(Math.abs(d)) + ' ستاره (از ' + fn(x.total) + ' به ' + fn(x.total + d) + ')</small></span><span class="star-tag">' + GSTAR + sgn(d) + '</span></div>'; }).join('') + '</div><div class="pad-x"><button class="btn primary" data-act="starCommit">ذخیره</button><div class="spacer"></div><button class="btn gray" data-act="starDrop">لغو تغییرات</button><div class="spacer"></div><button class="btn plain" data-act="starKeep">ادامهٔ ویرایش</button></div>';
+if (QC.only) return '<div class="pad-x"><div class="sec-sub">' + esc(QC.gname) + ' · ستارهٔ شخصی هر عضو</div><button class="btn tinted" data-act="grpStarAll"' + (L.length ? '' : ' disabled') + '>یک ستاره به همهٔ اعضا</button><div class="spacer"></div>' + (D.length ? '<button class="btn primary" data-act="starAsk">ذخیرهٔ ستاره‌ها (' + fn(D.length) + ' نفر)</button><div class="spacer"></div>' : '') + '</div>' + (L.length ? '<div class="group">' + L.map((s, i) => starRow(c, s, fn(i + 1) + '. ' + stnH(s), QC.draft[s.id])).join('') + '</div>' : emptyH('users', 'این گروه عضوی ندارد', ''));
 return '<div class="pad-x">' + backBtn('list') + '<div class="hw-lab">هر چند مثبت = یک ستاره؟</div><input class="fld" id="starPer" data-in="starPer" data-enter="starPerSave" inputmode="numeric" maxlength="3" placeholder="مثلاً ۵" value="' + esc(QC.per != null ? QC.per : per || '') + '"><div class="spacer"></div><button class="btn tinted" data-act="starPerSave">ذخیرهٔ عدد</button><div class="spacer"></div>' + (D.length ? '<button class="btn primary" data-act="starAsk">ذخیرهٔ ستاره‌ها (' + fn(D.length) + ' نفر)</button><div class="spacer"></div>' : '') + '</div>'
 + (L.length ? '<div class="group">' + L.map((s, i) => starRow(c, s, fn(i + 1) + '. ' + stnH(s), QC.draft[s.id])).join('') + '</div>' : emptyH('users', 'دانش‌آموزی نیست', ''));
 };
@@ -1936,7 +1937,7 @@ const put = (path, v) => { if (!edit({ k: 'set', path, v })) return toast(LKMSG,
 if (w === 'back') return ask('ستاره‌ها و مثبت‌های این بسته به موجودی برگردند؟', 'برگرداندن', () => put(['ach', sid, id], null));
 put(['ach', sid, id, 'on'], b.on ? null : 1);
 };
-const bulkList = () => STU(C()).filter(s => attOf(C(), QC.k, s.id) !== 0);
+const bulkList = () => STU(C()).filter(s => (!QC.only || QC.only.has(String(s.id))) && attOf(C(), QC.k, s.id) !== 0);
 const bulkReady = () => QC.sel.size > 0 && !!QC.why.trim();
 const bulkBtnT = () => 'ثبت برای ' + fn(QC.sel.size) + ' نفر';
 const bulkBody = () => {
@@ -1945,7 +1946,7 @@ return '<div class="sec-sub">ثبت گروهی · ' + esc(jFull(kdate(QC.k))) + 
 + '<div class="row static qcr"><span class="ttl">تعداد برای هر نفر</span><span class="stepper"><button class="stp" data-act="bkN" data-a="1" aria-label="زیاد">' + ico('plus') + '</button><b class="cn">' + fn(QC.n) + '</b><button class="stp" data-act="bkN" data-a="-1" aria-label="کم"' + (QC.n > 1 ? '' : ' disabled') + '>' + ico('minus') + '</button></span></div>'
 + '<div class="pad-x"><div class="hw-lab">دلیل مشترک (الزامی)</div><input class="fld" id="bkWhy" data-in="bkWhy" maxlength="120" placeholder="دلیل این ثبت را بنویس" value="' + esc(QC.why) + '"><div class="spacer"></div><button class="btn tinted" data-act="bkAll">' + (all ? 'برداشتن همه' : 'انتخاب همه') + '</button><div class="spacer"></div></div>'
 + (L.length ? '<div class="group">' + L.map(s => { const on = QC.sel.has(String(s.id)); return '<div class="row tap qcr" role="button" aria-pressed="' + on + '" data-act="bkPick" data-a="' + esc(s.id) + '"><span class="ttl">' + stnH(s) + '</span><span class="bk-ck' + (on ? ' on' : '') + '">' + (on ? ico('check') : '') + '</span></div>'; }).join('') + '</div>' : emptyH('users', 'دانش‌آموز حاضری نیست', ''))
-+ '<div class="pad-x"><div class="spacer"></div><button class="btn primary" id="bkOk" data-act="bkSave"' + (bulkReady() ? '' : ' disabled') + '>' + bulkBtnT() + '</button><div class="spacer"></div><button class="btn gray" data-act="qcView" data-a="list">لغو</button></div>';
++ '<div class="pad-x"><div class="spacer"></div><button class="btn primary" id="bkOk" data-act="bkSave"' + (bulkReady() ? '' : ' disabled') + '>' + bulkBtnT() + '</button><div class="spacer"></div><button class="btn gray" data-act="' + (QC.only ? 'sheetClose' : 'qcView" data-a="list') + '">لغو</button></div>';
 };
 ACT.qcView = (el, v) => { if (!QC) return; if (QC.v === 'stars' && v !== 'stars' && draftL().length) { QC.ask = true; QC.after = v; qcPaint(); return qcTop(); } if (v === 'rank' && QC.v !== 'cmp') QC.pick = new Set(); QC.v = v; QC.rs = null; QC.per = null; QC.sel = new Set(); QC.w = 'p'; QC.n = 1; QC.why = ''; QC.draft = {}; QC.ask = false; QC.claim = null; Sheet.guard = v === 'stars' ? starGuard : null; qcPaint(); qcTop(); };
 ACT.bkW = (el, w) => { QC.w = w; qcPaint(); };
@@ -1963,7 +1964,7 @@ const n0 = cNum(o), r = arr(o && o.r).slice(0, n0), before = starOf(c, s.id).tot
 if (edit({ k: op, day: k, sid: s.id, key, v: { n: n0 + QC.n, t: String((o && o.t) || (other && other.t) || ''), r } })) { ok++; got += Math.max(0, starOf(c, s.id).total - before); } else bad++;
 });
 if (!ok) return toast(LKMSG, true);
-ACT.qcView(null, 'list');
+if (QC.only) { QC = null; Sheet.close(); Nav.refresh(); } else ACT.qcView(null, 'list');
 toast('برای ' + fn(ok) + ' نفر ثبت شد' + (got ? ' · ' + fn(got) + ' ستارهٔ تازه' : '') + (bad ? ' · ' + fn(bad) + ' نفر قفل بود' : ''), !!bad);
 };
 const qcBody = () => {
@@ -1979,6 +1980,19 @@ return hd + '<div class="pad-x qc-wrap qc-two"><button class="btn tinted qc-btn"
 };
 const qcPaint = () => { const b = $('#qcBody'); if (b && QC) Morph.html(b, qcBody()); };
 ACT.qcOpen = () => { const c = C(), key = qcKey(c); if (!key) return; const d = defDay(); QC = { key, k: dkey(d), rs: null, v: 'list', draft: {}, pick: new Set() }; Sheet.open({ title: 'شایستگی‌ها', body: '<div id="qcBody">' + qcBody() + '</div>', after: sh => { const cl = sh.querySelector('[data-act=sheetClose]'); if (cl) cl.addEventListener('click', () => { if (QC && QC.v === 'stars' && draftL().length) return; QC = null; Nav.refresh(); }); } }); };
+ACT.grpStars = (el, gid) => {
+const c = C(), g = grpById(c, gid); if (!g) return;
+QC = { key: qcKey(c), k: dkey(defDay()), rs: null, v: 'stars', draft: {}, pick: new Set(), sel: new Set(), only: new Set(grpMem(c, g).map(s => String(s.id))), gname: g.nm || 'گروه' };
+Sheet.open({ title: 'ستارهٔ اعضا', body: '<div id="qcBody">' + qcBody() + '</div>', after: sh => { const cl = sh.querySelector('[data-act=sheetClose]'); if (cl) cl.addEventListener('click', () => { if (QC && draftL().length) return; QC = null; Nav.refresh(); }); } });
+Sheet.guard = starGuard;
+};
+ACT.grpPn = (el, gid) => {
+const c = C(), g = grpById(c, gid), key = qcKey(c); if (!g || !key) return;
+const only = new Set(grpMem(c, g).map(s => String(s.id))), k = dkey(defDay());
+QC = { key, k, rs: null, v: 'bulk', draft: {}, pick: new Set(), only, gname: g.nm || 'گروه', sel: new Set(Array.from(only).filter(id => attOf(c, k, id) !== 0)), w: 'p', n: 1, why: '' };
+Sheet.open({ title: 'مثبت و منفی اعضا', body: '<div id="qcBody">' + qcBody() + '</div>', after: sh => { const cl = sh.querySelector('[data-act=sheetClose]'); if (cl) cl.addEventListener('click', () => { QC = null; Nav.refresh(); }); } });
+};
+ACT.grpStarAll = () => { QC.only.forEach(id => { const n = (QC.draft[id] || 0) + 1; if (n) QC.draft[id] = n; else delete QC.draft[id]; }); qcPaint(); };
 ACT.qcGo = (el, a) => { let d = kdate(QC.k); do { d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + +a, 12); } while (isOff(d)); QC.k = dkey(d); qcPaint(); };
 ACT.qcToday = () => { QC.k = dkey(defDay()); qcPaint(); };
 ACT.qcA = (el, sid, w) => {
@@ -2348,7 +2362,7 @@ ACT.stuStep = (el, a) => {
 const c = C(), L = STU(c), r = Nav.top(), i = L.findIndex(x => String(x.id) === String(r.p.sid)), n = L[i + +a];
 if (n) Nav.setParams({ sid: n.id, seg: r.st.seg }, { seg: r.st.seg });
 };
-const APP_VERSION = '1.13';
+const APP_VERSION = '1.15';
 const APP_BUILD = '2026-11-24T07:57:34.885Z';
 const icSq = (n, col) => '<span class="ic-sq" style="background:' + col + '">' + ico(n) + '</span>';
 const cIdx = c => Math.max(0, arr(S.db && S.db.courses).indexOf(c));
@@ -3044,7 +3058,7 @@ const mem = M.length
 ? groupH('اعضا (' + fn(M.length) + ')', M.map(s => rowH({ lead: avatar(s, 52), ttl: stnN(s), sub: String(s.id) === String(g.hd) ? '<span class="tag">سرگروه</span>' : '' })).join(''))
 : groupH('اعضا', rowH({ ttl: '<span class="muted">هنوز عضوی انتخاب نشده؛ با دکمهٔ مداد اضافه کن</span>', wrap: true }));
 return { title: g.nm || 'گروه', trail: edBtn('grpEdit', { gid: g.id }),
-body: '<div class="shead"><span class="av sq course" style="--s:76px">' + ico('groups') + '</span><div class="nm">' + esc(g.nm || 'گروه') + '</div><div class="meta">' + fn(M.length) + ' عضو</div></div>' + pn + mem };
+body: '<div class="shead"><span class="av sq course" style="--s:76px">' + ico('groups') + '</span><div class="nm">' + esc(g.nm || 'گروه') + '</div><div class="meta">' + fn(M.length) + ' عضو</div></div>' + pn + (M.length ? '<div class="pad-x"><button class="btn tinted" data-act="grpStars" data-a="' + esc(g.id) + '">' + GSTAR + ' ستاره به اعضا</button>' + (qcKey(c) ? '<div class="spacer"></div><button class="btn tinted" data-act="grpPn" data-a="' + esc(g.id) + '">مثبت و منفی به اعضا</button>' : '') + '</div>' : '') + mem };
 };
 ACT.grpAddE = (el, gid, w) => {
 Sheet.open({ title: w === 'p' ? 'مثبت برای گروه' : 'منفی برای گروه',
