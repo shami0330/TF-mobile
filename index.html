@@ -606,7 +606,7 @@ if (Sync.q.length) { Sync.set('wait'); Sync.plan(1500); }
 },
 persist() { Cache.set('kv', 'outbox', { email: Srv.st.email, q: Sync.q }); },
 add(cid, op) {
-if (S.demo) return;
+if (S.demo) { if (S.file) Offline.keep(); return; }
 Sync.q.push(Object.assign({ cid: String(cid), t: Date.now() }, op));
 Sync.persist(); Sync.set(navigator.onLine === false ? 'offline' : 'wait');
 if (!Sync.t0) Sync.t0 = Date.now();
@@ -678,7 +678,7 @@ if (!stale && !force) return false;
 const photosNew = meta.photos && (meta.photos.r || 0) > ((cache.rev || {}).photos || 0);
 const res = await Srv.loadAll();
 S.db = res.db; S.offline = false; S.t = Date.now(); if (typeof HWSync !== 'undefined') HWSync.from(res.hw);
-if (photosNew) Photos.reset(res.photos);
+if (photosNew) { Photos.reset(res.photos); Offline.sync(); }
 if (!(document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) && Nav.el) Nav.refresh();
 return true;
 } catch (e) { return false; } finally { Sync.busy = false; Bar.paint(); }
@@ -1466,10 +1466,74 @@ Screen.show('login', '<div class="scroll"><div class="hero"><div class="logo">' 
 + '<div class="field"><label for="pw">رمز عبور</label><input id="pw" class="ltr-in" type="password" autocomplete="current-password" placeholder="رمز عبور" data-enter="doLogin"><button class="eye" data-act="togglePw" aria-label="نمایش رمز">' + ico('eye-off') + '</button></div></div>'
 + '<div class="pad-x"><button class="btn primary" id="lbtn" data-act="doLogin">ورود</button></div>'
 + '<div class="or">یا</div>'
-+ '<div class="pad-x"><button class="btn tinted" data-act="doDemo">' + ico('star') + 'ورود با داده‌ی نمایشی</button></div>'
++ '<div class="pad-x"><button class="btn tinted" data-act="doDemo">' + ico('star') + 'ورود با داده‌ی نمایشی</button><div class="spacer"></div><button class="btn plain" data-act="dataImport">فراخوانی از فایل پشتیبان</button>' + (Pref.get('hasfile', 0) ? '<button class="btn plain" data-act="dataResume">ادامهٔ آخرین فایل</button>' : '') + '</div>'
 + '</div>');
 }
 };
+/* آفلاین و پشتیبان: ذخیرهٔ کامل روی گوشی، دانلود در فایل و فراخوانی از فایل */
+const Offline = {
+on: () => !!Pref.get('offmode', false),
+tm: 0, busy: false,
+async photos() {
+if (S.demo || Offline.busy) return 0;
+Offline.busy = true; let miss = 0;
+for (const e of Object.values(Photos.index)) {
+try { if (await Cache.get('ph', e[0])) continue; let b = await Srv.download(e[0]); if (e[1] && !b.type) b = new Blob([b], { type: e[1] }); if (!await Cache.set('ph', e[0], b)) miss++; } catch (x) { miss++; }
+}
+Offline.busy = false; return miss;
+},
+async sync() {
+if (!Offline.on() || S.demo || navigator.onLine === false || Offline.busy) return;
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { }
+const miss = await Offline.photos(), saved = await Cache.get('kv', 'parts');
+toast(!saved ? 'ذخیرهٔ آفلاین ناموفق بود؛ حافظهٔ گوشی را بررسی کن' : miss ? 'داده‌ها ذخیره شد؛ ' + fn(miss) + ' عکس ماند' : 'همهٔ داده‌ها برای آفلاین ذخیره شد ✓', !saved || !!miss);
+},
+keep() {
+clearTimeout(Offline.tm);
+Offline.tm = setTimeout(async () => { if (!S.file || !S.db) return; if (await Cache.set('kv', 'filedb', { db: S.db, hw: HWSync.str(), photos: Photos.index, t: Date.now() })) Pref.set('hasfile', 1); else toast('ذخیرهٔ تغییرها روی گوشی ناموفق بود', true); }, 400);
+},
+show(d) {
+Sheet.close(true); S.db = d.db; S.demo = true; S.file = true; S.offline = false; S.t = d.t || Date.now(); S.cid = null; Nav.stacks = {};
+Photos.urls.clear(); Photos.reset(d.photos);
+const h = d.hw && hwParse(d.hw); if (h) HWD.doc = h;
+Nav.start();
+}
+};
+const blobUrl = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+const urlBlob = u => { const i = u.indexOf(','), bin = atob(u.slice(i + 1)), a = new Uint8Array(bin.length); for (let j = 0; j < bin.length; j++) a[j] = bin.charCodeAt(j); return new Blob([a], { type: (/^data:([^;,]*)/.exec(u) || [])[1] || '' }); };
+ACT.offMode = () => { const v = !Offline.on(); Pref.set('offmode', v); Nav.refresh(); if (v) { toast('در حال ذخیرهٔ داده‌ها…'); Offline.sync(); } };
+ACT.dataExport = async () => {
+if (!S.db) return;
+toast('در حال آماده‌سازی فایل…');
+const photos = {}; let miss = 0;
+for (const [id, e] of Object.entries(Photos.index)) {
+try { let b = await Cache.get('ph', e[0]); if (!b) { b = await Srv.download(e[0]); await Cache.set('ph', e[0], b); } photos[id] = [e[0], e[1], await blobUrl(e[1] && !b.type ? new Blob([b], { type: e[1] }) : b)]; } catch (x) { miss++; }
+}
+const name = 'tootfarangi-' + dkey(new Date()) + '.json';
+const file = new File([JSON.stringify({ app: 'tootfarangi', v: 1, t: Date.now(), db: S.db, hw: HWSync.str(), photos })], name, { type: 'application/json' });
+const save = async () => {
+if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 4000);
+};
+Sheet.action({ msg: 'فایل آماده است' + (miss ? ' (' + fn(miss) + ' عکس در آن نیست)' : '') + '. نام، عکس و شمارهٔ تماس‌ها بدون رمز داخل آن است.', items: [{ t: 'ذخیرهٔ فایل', fn: save }] });
+};
+ACT.dataImport = () => {
+const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+inp.onchange = async () => {
+const file = inp.files && inp.files[0]; if (!file) return;
+try {
+const d = JSON.parse(await file.text());
+if (!d || d.app !== 'tootfarangi' || !d.db || !Array.isArray(d.db.courses)) throw new Error('bad');
+if (Sync.busy) return toast('همگام‌سازی در جریان است؛ چند لحظه بعد دوباره امتحان کن', true);
+const photos = {};
+for (const [id, p] of Object.entries(d.photos || {})) { photos[id] = [p[0], p[1]]; if (p[2]) await Cache.set('ph', p[0], urlBlob(p[2])); }
+Offline.show({ db: d.db, hw: d.hw, photos, t: d.t }); Offline.keep();
+toast('فایل باز شد؛ تغییرها فقط روی این گوشی می‌ماند');
+} catch (e) { toast('این فایلِ پشتیبانِ توت فرنگی نیست یا خراب است', true); }
+};
+inp.click();
+};
+ACT.dataResume = async () => { const d = await Cache.get('kv', 'filedb'); if (!d) { Pref.del('hasfile'); return toast('دادهٔ فایلی ذخیره نشده', true); } Offline.show(d); };
 const Auth = {
 cached: null,
 err(m) { const e = $('#lerr'); if (e) e.innerHTML = '<div class="banner">' + ico('alert') + '<span>' + esc(m) + '</span></div>'; },
@@ -1489,21 +1553,25 @@ const res = await Srv.loadAll(Screen.progress);
 S.db = res.db; S.demo = false; S.offline = false; S.t = Date.now(); Photos.reset(res.photos);
 await Sync.restore(); Sync.q.forEach(o => { const c = arr(S.db.courses).find(x => String(x.id) === o.cid); if (c) Ed.apply(c, o); });
 HWSync.from(res.hw);
+S.file = false;
 Nav.start();
+Offline.sync();
 } catch (e) {
 if (e && e.code === 401) { await Srv.logout(); Screen.login('نشست تمام شد؛ دوباره وارد شو'); return; }
 const c = e && e.code === 404 ? null : await Srv.fromCache();
+if (c && Offline.on()) { Auth.cached = c; return Auth.useCache(); }
 Screen.fail(Srv.fa(e), c);
 }
 },
 async useCache() {
-const c = Auth.cached; if (!c) return; S.db = c.db; S.demo = false; S.offline = true; S.t = c.t || 0; Photos.reset(c.photos);
+const c = Auth.cached; if (!c) return; S.db = c.db; S.demo = false; S.file = false; S.offline = true; S.t = c.t || 0; Photos.reset(c.photos);
 await Sync.restore(); Sync.q.forEach(o => { const x = arr(S.db.courses).find(y => String(y.id) === o.cid); if (x) Ed.apply(x, o); });
 HWSync.from(c.hw);
 Nav.start();
 },
-demo() { const d = buildDemo(); S.db = d.db; S.demo = true; S.offline = false; S.t = Date.now(); Photos.reset({}); Nav.start(); },
+demo() { const d = buildDemo(); S.db = d.db; S.file = false; S.demo = true; S.offline = false; S.t = Date.now(); Photos.reset({}); Nav.start(); },
 async logout() {
+if (S.file) return location.reload();
 const wasDemo = S.demo;
 if (!wasDemo) { Screen.splash('در حال خروج…'); if (Sync.q.length) { try { await Sync.flush(); } catch (e) { } } Sync.q = []; clearTimeout(Sync.tm); await Srv.logout(); await Cache.clear(); }
 S.db = null; S.cid = null; S.demo = false; S.offline = false; Nav.stacks = {}; Photos.reset({});
@@ -1540,10 +1608,10 @@ const letter = S.demo ? 'ن' : ((Srv.st.email || '?').charAt(0).toUpperCase());
 return { title: 'دوره‌ها', large: true, lead: '', trail: '<button class="nav-btn" data-act="account" aria-label="حساب"><span class="acc">' + esc(letter) + '</span></button>', body: b };
 };
 ACT.account = () => {
-const rows = rowH({ lead: '<span class="ic-sq" style="background:#e11d48">' + ico(S.demo ? 'star' : 'mail') + '</span>', ttl: S.demo ? 'حالت نمایشی' : 'ایمیل', sub: S.demo ? 'بدون حساب و بدون سرور' : '<bdi dir="ltr">' + esc(Srv.st.email) + '</bdi>' })
+const rows = rowH({ lead: '<span class="ic-sq" style="background:#e11d48">' + ico(S.demo ? 'star' : 'mail') + '</span>', ttl: S.file ? 'دادهٔ فایل' : S.demo ? 'حالت نمایشی' : 'ایمیل', sub: S.file ? 'فقط روی این گوشی' : S.demo ? 'بدون حساب و بدون سرور' : '<bdi dir="ltr">' + esc(Srv.st.email) + '</bdi>' })
 + rowH({ lead: '<span class="ic-sq" style="background:#0a84ff">' + ico('clock') + '</span>', ttl: 'آخرین دریافت', sub: esc(stamp(S.t)) });
 const btns = '<div class="pad-x">' + (S.demo ? '' : '<button class="btn tinted" data-act="refreshData">' + ico('refresh') + 'به‌روزرسانی از سرور</button><div class="spacer"></div>')
-+ '<button class="btn danger" data-act="' + (S.demo ? 'exitDemo' : 'logoutAsk') + '">' + ico('logout') + (S.demo ? 'خروج از حالت نمایشی' : 'خروج از حساب') + '</button></div>';
++ '<button class="btn danger" data-act="' + (S.demo ? 'exitDemo' : 'logoutAsk') + '">' + ico('logout') + (S.file ? 'بستن فایل' : S.demo ? 'خروج از حالت نمایشی' : 'خروج از حساب') + '</button></div>';
 Sheet.open({ title: 'حساب', body: '<div class="group">' + rows + '</div>' + btns });
 };
 ACT.refreshData = () => { Sheet.close(true); Auth.load(); };
@@ -2362,7 +2430,7 @@ ACT.stuStep = (el, a) => {
 const c = C(), L = STU(c), r = Nav.top(), i = L.findIndex(x => String(x.id) === String(r.p.sid)), n = L[i + +a];
 if (n) Nav.setParams({ sid: n.id, seg: r.st.seg }, { seg: r.st.seg });
 };
-const APP_VERSION = '1.15';
+const APP_VERSION = '1.16';
 const APP_BUILD = '2026-11-24T07:57:34.885Z';
 const icSq = (n, col) => '<span class="ic-sq" style="background:' + col + '">' + ico(n) + '</span>';
 const cIdx = c => Math.max(0, arr(S.db && S.db.courses).indexOf(c));
@@ -2375,11 +2443,11 @@ b += '<div class="group">'
 + rowH({ lead: icSq('book', '#ff9500'), ttl: 'درس‌ها', sub: 'بودجه‌بندی، طرح درس و لینک‌ها', chev: true, attr: pushA('lessons') })
 + rowH({ lead: icSq('bell', '#30b0c7'), ttl: 'ساعت زنگ‌ها', chev: true, attr: pushA('bells') }) + '</div>';
 b += '<div class="group">'
-+ rowH({ lead: icSq('sun', '#8e8e93'), ttl: 'تنظیمات ظاهر', sub: 'روشن/تاریک و اندازهٔ نوشته', chev: true, attr: pushA('settings') })
++ rowH({ lead: icSq('sun', '#8e8e93'), ttl: 'تنظیمات و داده‌ها', sub: 'روشن/تاریک و اندازهٔ نوشته', chev: true, attr: pushA('settings') })
 + rowH({ lead: icSq('cap', '#e11d48'), ttl: 'تغییر دوره', attr: ' data-act="leaveCourse" role="button"', chev: true })
 + rowH({ lead: icSq('phone-ui', '#34c759'), ttl: 'دربارهٔ برنامه', chev: true, attr: pushA('about') })
 + rowH({ lead: icSq('refresh', '#0a84ff'), ttl: 'به‌روزرسانی برنامه', sub: Upd.avail ? '<span class="red">نسخهٔ جدید آماده است</span>' : 'بررسی نسخهٔ جدید در گیت‌هاب', chev: true, attr: ' data-act="updOpen" role="button"' }) + '</div>';
-b += '<div class="group">' + rowH({ lead: icSq('user', '#636366'), ttl: 'حساب', sub: S.demo ? 'حالت نمایشی' : '<bdi dir="ltr">' + esc(Srv.st.email) + '</bdi>', chev: true, attr: ' data-act="account" role="button"' }) + '</div>';
+b += '<div class="group">' + rowH({ lead: icSq('user', '#636366'), ttl: 'حساب', sub: S.file ? 'دادهٔ فایل' : S.demo ? 'حالت نمایشی' : '<bdi dir="ltr">' + esc(Srv.st.email) + '</bdi>', chev: true, attr: ' data-act="account" role="button"' }) + '</div>';
 return { title: 'بیشتر', large: true, tabs: true, lead: leaveBtn, body: b };
 };
 PAGES.info = () => {
@@ -2439,7 +2507,13 @@ let b = '<div class="group-h">حالت نمایش</div>' + segH([['auto', 'خو�
 b += '<div class="group-h">اندازهٔ نوشته</div><div class="seg">' + Look.TS.map(x => '<button class="' + (x[0] === ts ? 'on' : '') + '" data-act="setTs" data-a="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>';
 b += '<div class="group-f" style="margin-top:-6px">«خودکار» از حالت روشن یا تاریک گوشی پیروی می‌کند.</div>';
 if (!S.demo) b += '<div class="group">' + rowH({ lead: icSq('refresh', '#0a84ff'), ttl: 'به‌روزرسانی از سرور', attr: ' data-act="refreshData" role="button"' }) + rowH({ lead: icSq('cloud', '#ff3b30'), ttl: 'پاک کردن دادهٔ ذخیره‌شده', sub: 'فقط روی همین گوشی؛ دفعهٔ بعد دوباره از سرور گرفته می‌شود', wrap: true, attr: ' data-act="clearCache" role="button"' }) + '</div>';
-return { title: 'تنظیمات ظاهر', body: b };
+b += '<div class="sec-sub">آفلاین و پشتیبان</div><div class="group">'
++ (S.demo ? '' : rowH({ lead: icSq('cloud', '#34c759'), ttl: 'حالت آفلاین: ' + (Offline.on() ? 'روشن' : 'خاموش'), sub: 'با هر ورود همهٔ داده‌ها و عکس‌ها ذخیره می‌شود', wrap: true, attr: ' data-act="offMode" role="button"' }))
++ rowH({ lead: icSq('cloud', '#0a84ff'), ttl: 'دانلود همهٔ داده‌ها در فایل', attr: ' data-act="dataExport" role="button"' })
++ rowH({ lead: icSq('refresh', '#ff9f0a'), ttl: 'فراخوانی از فایل', sub: 'داده‌های سرور تغییر نمی‌کند', wrap: true, attr: ' data-act="dataImport" role="button"' })
++ (Pref.get('hasfile', 0) && !S.file ? rowH({ lead: icSq('user', '#636366'), ttl: 'ادامهٔ آخرین فایل', attr: ' data-act="dataResume" role="button"' }) : '')
++ '</div>';
+return { title: 'تنظیمات و داده‌ها', body: b };
 };
 ACT.setTheme = (el, a) => { Pref.set('theme', a); Look.apply(); Nav.refresh(); };
 ACT.setTs = (el, a) => { Pref.set('ts', +a); Look.apply(); Nav.refresh(); };
@@ -2568,7 +2642,7 @@ const HWSync = {
 cur: '',
 str() { return JSON.stringify(HWD.doc); },
 push() {
-const v = HWSync.str(); HWSync.cur = v; Pref.set('hw2', v);
+const v = HWSync.str(); HWSync.cur = v; if (!S.file) Pref.set('hw2', v); else Offline.keep();
 if (typeof Sync === 'undefined' || S.demo || !Srv.has()) return;
 Sync.q = Sync.q.filter(o => !(o.k === 'ls' && o.key === 'cls_hw2'));
 Sync.add('', { k: 'ls', part: 'homework', key: 'cls_hw2', v });
